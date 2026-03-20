@@ -1,0 +1,45 @@
+server:
+  url: http://localhost:8000
+  token: ""
+
+host:
+  name: My Local Host
+  type: windows
+
+scan:
+  directories:
+    - path: C:\Videos
+      recursive: true
+    - path: C:\Movies
+      recursive: true
+
+  exclude:
+    - "*.tmp"
+    - "*.part"
+    - ".DS_Store"
+    - "Thumbs.db"
+    - "@eaDir"
+    - ".git"
+    - "node_modules"
+
+  file_types:
+    - ".mp4"
+    - ".mkv"
+    - ".avi"
+    - ".mov"
+    - ".wmv"
+    - ".flv"
+    - ".webm"
+    - ".jpg"
+    - ".jpeg"
+    - ".png"
+
+sync:
+  interval: 3600
+  batch_size: 100
+  compute_hash: false
+  max_concurrent: 3
+
+logging:
+  level: info
+  file: null

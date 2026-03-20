@@ -1,0 +1,18 @@
+.statusList {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.colorPreview {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.colorBlock {
+  display: inline-block;
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+}

@@ -1,0 +1,12 @@
+.hostList {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.statusDot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}

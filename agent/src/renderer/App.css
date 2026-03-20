@@ -1,0 +1,19 @@
+.App {
+  min-height: 100vh;
+}
+
+.ant-layout-sider {
+  box-shadow: 2px 0 8px rgba(0, 0, 0, 0.05);
+}
+
+.ant-menu {
+  border-right: none !important;
+}
+
+.ant-layout-header {
+  background: #fff !important;
+}
+
+.ant-layout-content {
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
+}
