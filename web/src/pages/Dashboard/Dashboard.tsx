@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Card, Row, Col, Statistic, List, Tag, Spin } from 'antd';
+import { Card, Row, Col, Statistic, List, Spin } from 'antd';
 import { FileOutlined, DatabaseOutlined, DesktopOutlined, PlusOutlined } from '@ant-design/icons';
 import { statsApi } from '../../services/api';
 import { formatFileSize, formatRelativeTime } from '../../utils/format';
@@ -87,7 +87,7 @@ export default function Dashboard() {
       </Row>
 
       <Row gutter={[16, 16]} style={{ marginTop: 16 }}>
-        <Col xs={24} lg={12}>
+        <Col xs={24}>
           <Card title="主机状态" className={styles.card}>
             <List
               dataSource={dashboardHosts}
@@ -109,23 +109,6 @@ export default function Dashboard() {
                     <span>{host.resource_count} 个文件</span>
                     <span>{formatFileSize(host.total_size)}</span>
                   </div>
-                </List.Item>
-              )}
-            />
-          </Card>
-        </Col>
-        <Col xs={24} lg={12}>
-          <Card title="最近添加" className={styles.card}>
-            <List
-              dataSource={stats?.recent_resources || []}
-              renderItem={(resource) => (
-                <List.Item>
-                  <List.Item.Meta
-                    avatar={<span className={styles.fileIcon}>🎬</span>}
-                    title={resource.title || resource.filename}
-                    description={`${resource.host?.name || '未知'} · ${formatFileSize(resource.file_size)}`}
-                  />
-                  {resource.code && <Tag color="blue">{resource.code}</Tag>}
                 </List.Item>
               )}
             />

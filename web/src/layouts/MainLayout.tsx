@@ -3,12 +3,10 @@ import { Layout, Menu } from 'antd';
 import {
   DashboardOutlined,
   FolderOutlined,
-  DesktopOutlined,
   TagsOutlined,
   CheckCircleOutlined,
   SettingOutlined,
   ToolOutlined,
-  FileExclamationOutlined,
   CopyOutlined,
 } from '@ant-design/icons';
 import styles from './MainLayout.module.css';
@@ -18,7 +16,6 @@ const { Sider, Content, Header } = Layout;
 const menuItems = [
   { key: '/dashboard', icon: <DashboardOutlined />, label: '仪表盘' },
   { key: '/resources', icon: <FolderOutlined />, label: '资源库' },
-  { key: '/hosts', icon: <DesktopOutlined />, label: '主机' },
   { key: '/tags', icon: <TagsOutlined />, label: '标签' },
   { key: '/statuses', icon: <CheckCircleOutlined />, label: '状态' },
   { 
@@ -26,7 +23,6 @@ const menuItems = [
     icon: <ToolOutlined />, 
     label: '管理工具',
     children: [
-      { key: '/admin/missing-files', icon: <FileExclamationOutlined />, label: '失效文件' },
       { key: '/admin/duplicates', icon: <CopyOutlined />, label: '重复文件' },
     ]
   },
