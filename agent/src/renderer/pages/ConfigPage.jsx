@@ -48,9 +48,17 @@ function ConfigPage({ config, onSave }) {
 
     if (window.require) {
       const { ipcRenderer } = window.require('electron');
-      await ipcRenderer.invoke('config:save', newConfig);
-      message.success('配置已保存');
-      onSave && onSave();
+      try {
+        const result = await ipcRenderer.invoke('config:save', newConfig);
+        if (result && result.success) {
+          message.success('配置已保存');
+          onSave && onSave(result.config);
+        } else {
+          message.error('保存失败: ' + (result?.message || '未知错误'));
+        }
+      } catch (error) {
+        message.error('保存失败: ' + error.message);
+      }
     }
   };
 

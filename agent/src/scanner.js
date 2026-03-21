@@ -8,16 +8,17 @@ const VIDEO_EXTENSIONS = [
   '.m4v', '.mpg', '.mpeg', '.m2ts', '.ts', '.vob', '.rmvb', '.rm'
 ];
 
-const SIZE_THRESHOLD = 100 * 1024 * 1024;
+const SIZE_THRESHOLD = 100 * 1024 * 1024; // 100MB
 
 class FileScanner {
-  constructor(config) {
+  constructor(config, logger) {
     this.config = config;
+    this.logger = logger;
   }
 
   shouldExclude(filePath) {
     const basename = path.basename(filePath);
-    const excludePatterns = this.config.get('scan.exclude') || [];
+    const excludePatterns = this.config.scan?.exclude || [];
     
     for (const pattern of excludePatterns) {
       if (this.matchPattern(basename, pattern)) {
@@ -39,11 +40,21 @@ class FileScanner {
   isVideoFile(filename, fileSize) {
     const ext = path.extname(filename).toLowerCase();
     
-    if (fileSize >= SIZE_THRESHOLD) {
-      return true;
+    // 获取配置的文件类型
+    const configuredFileTypes = this.config.scan?.file_types || [];
+    
+    // 配置中可能是 ".mp4" 或 "mp4" 格式，都需要支持
+    const isVideoExtension = configuredFileTypes.some(type => 
+      ext === type.toLowerCase() || ext === '.' + type.toLowerCase()
+    );
+    
+    // 大于100MB的文件，必须是视频扩展名才包含
+    if (fileSize > SIZE_THRESHOLD) {
+      return isVideoExtension;
     }
     
-    return VIDEO_EXTENSIONS.includes(ext);
+    // 小于100MB的文件，直接按扩展名判断
+    return isVideoExtension;
   }
 
   async computeFileHash(filePath) {
@@ -76,6 +87,7 @@ class FileScanner {
       const fileInfo = {
         filename,
         file_path: relativePath.replace(/\\/g, '/'),
+        original_path: filePath.replace(/\\/g, '/'),
         file_size: stats.size,
         file_type: ext,
         created_at_file: stats.birthtime.toISOString(),
@@ -89,18 +101,25 @@ class FileScanner {
         fileInfo.code_number = parsedCode.number;
       }
 
-      if (this.config.get('sync.compute_hash')) {
+      if (this.config.sync?.compute_hash) {
         fileInfo.file_hash = await this.computeFileHash(filePath);
+      }
+
+      // 记录文件详细信息到日志文件
+      if (this.logger) {
+        this.logger.logFileInfo(fileInfo);
       }
 
       return fileInfo;
     } catch (error) {
-      console.error(`Error scanning file ${filePath}:`, error.message);
+      if (this.logger) {
+        this.logger.error(`Error scanning file ${filePath}: ${error.message}`);
+      }
       return null;
     }
   }
 
-  async scanDirectory(dirPath, recursive = true) {
+  async scanDirectory(dirPath, recursive = true, baseDir = dirPath) {
     const files = [];
     
     try {
@@ -114,41 +133,68 @@ class FileScanner {
         }
         
         if (entry.isDirectory() && recursive) {
-          const subFiles = await this.scanDirectory(fullPath, true);
+          const subFiles = await this.scanDirectory(fullPath, true, baseDir);
           files.push(...subFiles);
         } else if (entry.isFile()) {
-          const fileInfo = await this.scanFile(fullPath, dirPath);
+          const fileInfo = await this.scanFile(fullPath, baseDir);
           if (fileInfo) {
             files.push(fileInfo);
           }
         }
       }
     } catch (error) {
-      console.error(`Error scanning directory ${dirPath}:`, error.message);
+      if (this.logger) {
+        this.logger.error(`Error scanning directory ${dirPath}: ${error.message}`);
+      }
     }
     
     return files;
   }
 
   async scanAll() {
-    const directories = this.config.get('scan.directories') || [];
+    const directories = this.config.scan?.directories || [];
     const allFiles = [];
+    const scanStats = {
+      totalDirectories: 0,
+      scannedDirectories: 0,
+      totalFiles: 0,
+      videoFiles: 0,
+      skippedDirectories: 0
+    };
+
+    console.log('[Scanner] Starting scan, directories:', directories);
+    const configuredFileTypes = this.config.scan?.file_types || [];
+    console.log('[Scanner] Configured file types:', configuredFileTypes);
+    
+    this.logger.info('Starting file scan...');
+    this.logger.info(`Configured directories: ${directories.length}`);
 
     for (const dirConfig of directories) {
       const dirPath = dirConfig.path;
       const recursive = dirConfig.recursive !== false;
+      scanStats.totalDirectories++;
 
       if (!fs.existsSync(dirPath)) {
-        console.warn(`Directory not found: ${dirPath}`);
+        this.logger.warn(`Directory not found: ${dirPath}`);
+        scanStats.skippedDirectories++;
         continue;
       }
 
-      console.log(`Scanning directory: ${dirPath}`);
-      const files = await this.scanDirectory(dirPath, recursive);
+      scanStats.scannedDirectories++;
+      this.logger.info(`Scanning directory: ${dirPath} (recursive: ${recursive})`);
+      const files = await this.scanDirectory(dirPath, recursive, dirPath);
       allFiles.push(...files);
-      console.log(`Found ${files.length} video files in ${dirPath}`);
+      scanStats.videoFiles += files.length;
+      this.logger.info(`Found ${files.length} video files in ${dirPath}`);
     }
 
+    this.logger.info('Scan completed!');
+    this.logger.info(`Scan statistics:`);
+    this.logger.info(`- Total directories: ${scanStats.totalDirectories}`);
+    this.logger.info(`- Scanned directories: ${scanStats.scannedDirectories}`);
+    this.logger.info(`- Skipped directories: ${scanStats.skippedDirectories}`);
+    this.logger.info(`- Total video files found: ${scanStats.videoFiles}`);
+    
     return allFiles;
   }
 }

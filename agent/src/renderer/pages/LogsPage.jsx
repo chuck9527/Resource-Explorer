@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { Card, Table, Tag, Space, Button } from 'antd';
-import { ReloadOutlined } from '@ant-design/icons';
+import { Card, Table, Tag, Space, Button, message } from 'antd';
+import { ReloadOutlined, FolderOpenOutlined } from '@ant-design/icons';
 
 function LogsPage() {
   const [logs, setLogs] = useState([]);
@@ -41,6 +41,20 @@ function LogsPage() {
       setLogs(mockLogs);
       setLoading(false);
     }, 500);
+  };
+
+  const openLogDirectory = async () => {
+    if (window.require) {
+      const { ipcRenderer } = window.require('electron');
+      try {
+        const result = await ipcRenderer.invoke('logs:openLogDirectory');
+        if (result.success) {
+          message.success(`日志目录已打开: ${result.logDir}`);
+        }
+      } catch (error) {
+        message.error(`打开日志目录失败: ${error.message}`);
+      }
+    }
   };
 
   const columns = [
@@ -84,9 +98,14 @@ function LogsPage() {
       <Card
         title="同步日志"
         extra={
-          <Button icon={<ReloadOutlined />} onClick={loadLogs}>
-            刷新
-          </Button>
+          <Space>
+            <Button icon={<FolderOpenOutlined />} onClick={openLogDirectory}>
+              打开日志目录
+            </Button>
+            <Button icon={<ReloadOutlined />} onClick={loadLogs}>
+              刷新
+            </Button>
+          </Space>
         }
       >
         <Table

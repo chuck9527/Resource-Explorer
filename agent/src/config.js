@@ -1,7 +1,3 @@
-const fs = require('fs');
-const path = require('path');
-const yaml = require('js-yaml');
-
 const DEFAULT_CONFIG = {
   server: {
     url: 'http://localhost:8000',
@@ -30,133 +26,90 @@ const DEFAULT_CONFIG = {
       '.wmv',
       '.flv',
       '.webm',
-      '.jpg',
-      '.jpeg',
-      '.png'
+      '.m4v',
+      '.mpg',
+      '.mpeg',
+      '.m2ts',
+      '.ts',
+      '.vob',
+      '.rmvb',
+      '.rm'
     ]
   },
   sync: {
     interval: 3600,
-    batch_size: 100,
+    batch_size: 20,
     compute_hash: false,
     max_concurrent: 3
   },
   logging: {
     level: 'info',
-    file: null
+    file: 'agent.log'
   }
 };
 
+let store = null;
+
+async function getStore() {
+  if (!store) {
+    const Store = (await import('electron-store')).default;
+    store = new Store({
+      name: 'config',
+      defaults: DEFAULT_CONFIG
+    });
+  }
+  return store;
+}
+
 class ConfigManager {
-  constructor(configPath = null) {
-    this.configPath = configPath || this.getDefaultConfigPath();
-    this.config = null;
+  constructor() {
+    this.data = null;
   }
 
-  getDefaultConfigPath() {
-    const platform = process.platform;
-    let configDir;
-    
-    if (platform === 'win32') {
-      configDir = path.join(process.env.APPDATA, 'ResourceExplorerAgent');
-    } else if (platform === 'darwin') {
-      configDir = path.join(process.env.HOME, 'Library', 'Application Support', 'ResourceExplorerAgent');
-    } else {
-      configDir = path.join(process.env.HOME, '.config', 'resource-explorer-agent');
-    }
-    
-    return path.join(configDir, 'config.yaml');
+  async load() {
+    const s = await getStore();
+    this.data = s.store;
+    return this.data;
   }
 
-  load() {
-    if (!fs.existsSync(this.configPath)) {
-      this.createDefaultConfig();
+  async get(path) {
+    if (!this.data) {
+      await this.load();
     }
-    
-    try {
-      const fileContent = fs.readFileSync(this.configPath, 'utf8');
-      this.config = this.mergeConfig(DEFAULT_CONFIG, yaml.load(fileContent) || {});
-      return this.config;
-    } catch (error) {
-      console.error('Failed to load config:', error);
-      this.config = { ...DEFAULT_CONFIG };
-      return this.config;
-    }
+    const s = await getStore();
+    return s.get(path);
   }
 
-  createDefaultConfig() {
-    const configDir = path.dirname(this.configPath);
-    if (!fs.existsSync(configDir)) {
-      fs.mkdirSync(configDir, { recursive: true });
+  async getAll() {
+    if (!this.data) {
+      await this.load();
     }
-    
-    fs.writeFileSync(this.configPath, yaml.dump(DEFAULT_CONFIG), 'utf8');
-    console.log(`Created default config at: ${this.configPath}`);
+    // 强制使用正确的视频文件类型
+    this.data.scan = this.data.scan || {};
+    this.data.scan.file_types = [
+      '.mp4', '.mkv', '.avi', '.mov', '.wmv', '.flv', '.webm',
+      '.m4v', '.mpg', '.mpeg', '.m2ts', '.ts', '.vob', '.rmvb', '.rm'
+    ];
+    // 强制使用较小的批量大小
+    this.data.sync = this.data.sync || {};
+    this.data.sync.batch_size = 5;
+    return this.data;
   }
 
-  mergeConfig(defaultConfig, userConfig) {
-    const result = { ...defaultConfig };
-    
-    for (const key in userConfig) {
-      if (userConfig[key] && typeof userConfig[key] === 'object' && !Array.isArray(userConfig[key])) {
-        result[key] = this.mergeConfig(defaultConfig[key] || {}, userConfig[key]);
-      } else {
-        result[key] = userConfig[key];
+  async set(path, value) {
+    const s = await getStore();
+    s.set(path, value);
+    this.data = null;
+  }
+
+  async save(newConfig = null) {
+    const s = await getStore();
+    if (newConfig) {
+      for (const [key, value] of Object.entries(newConfig)) {
+        s.set(key, value);
       }
     }
-    
-    return result;
-  }
-
-  get(path = null) {
-    if (!this.config) {
-      this.load();
-    }
-    
-    if (!path) {
-      return this.config;
-    }
-    
-    const parts = path.split('.');
-    let value = this.config;
-    
-    for (const part of parts) {
-      if (value && typeof value === 'object' && part in value) {
-        value = value[part];
-      } else {
-        return undefined;
-      }
-    }
-    
-    return value;
-  }
-
-  set(path, value) {
-    if (!this.config) {
-      this.load();
-    }
-    
-    const parts = path.split('.');
-    let config = this.config;
-    
-    for (let i = 0; i < parts.length - 1; i++) {
-      const part = parts[i];
-      if (!(part in config) || typeof config[part] !== 'object') {
-        config[part] = {};
-      }
-      config = config[part];
-    }
-    
-    config[parts[parts.length - 1]] = value;
-  }
-
-  save() {
-    const configDir = path.dirname(this.configPath);
-    if (!fs.existsSync(configDir)) {
-      fs.mkdirSync(configDir, { recursive: true });
-    }
-    
-    fs.writeFileSync(this.configPath, yaml.dump(this.config), 'utf8');
+    this.data = null;
   }
 }
 

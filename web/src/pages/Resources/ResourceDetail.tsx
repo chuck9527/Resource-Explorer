@@ -132,8 +132,11 @@ export default function ResourceDetail() {
           <Card title="文件信息" className={styles.card}>
             <Descriptions column={1} labelStyle={{ width: 100 }}>
               <Descriptions.Item label="文件名">{resource.filename}</Descriptions.Item>
-              <Descriptions.Item label="路径">
+              <Descriptions.Item label="相对路径">
                 <span className={styles.path}>{resource.file_path}</span>
+              </Descriptions.Item>
+              <Descriptions.Item label="原始路径">
+                <span className={styles.path}>{resource.original_path || '-'}</span>
               </Descriptions.Item>
               <Descriptions.Item label="大小">
                 {formatFileSize(resource.file_size)} ({resource.file_size.toLocaleString()} 字节)

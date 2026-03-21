@@ -64,10 +64,12 @@ export default function ResourceList() {
     fetchResources();
   }, [fetchResources]);
 
-  const handleTableChange = (pagination: TablePaginationConfig) => {
+  const handleTableChange = (pagination: TablePaginationConfig, _filters: any, sorter: any) => {
     setQueryParams({
       page: pagination.current || 1,
       page_size: pagination.pageSize || 20,
+      sort_by: sorter.field,
+      sort_order: sorter.order === 'ascend' ? 'asc' : 'desc',
     });
   };
 
@@ -113,6 +115,7 @@ export default function ResourceList() {
       dataIndex: 'filename',
       key: 'filename',
       ellipsis: true,
+      sorter: true,
       render: (text: string, record: Resource) => (
         <div className={styles.filenameCell}>
           <span className={styles.fileIcon}>🎬</span>
@@ -128,6 +131,7 @@ export default function ResourceList() {
       dataIndex: 'code',
       key: 'code',
       width: 120,
+      sorter: true,
       render: (code: string) => code ? <Tag color="blue">{code}</Tag> : '-',
     },
     {
@@ -137,6 +141,13 @@ export default function ResourceList() {
       width: 100,
       render: (size: number) => formatFileSize(size),
       sorter: true,
+    },
+    {
+      title: '原始路径',
+      dataIndex: 'original_path',
+      key: 'original_path',
+      ellipsis: true,
+      render: (path: string) => path || '-',
     },
     {
       title: '主机',
@@ -159,6 +170,7 @@ export default function ResourceList() {
       dataIndex: 'rating',
       key: 'rating',
       width: 120,
+      sorter: true,
       render: (rating: number) => {
         if (!rating) return '-';
         return <Rate disabled value={rating / 2} allowHalf />;

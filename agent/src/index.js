@@ -4,63 +4,65 @@ const ConfigManager = require('./config');
 const FileScanner = require('./scanner');
 const SyncClient = require('./syncClient');
 const parseArgs = require('minimist');
+const Logger = require('./logger');
 
 const args = parseArgs(process.argv.slice(2));
 
 class Agent {
   constructor() {
     this.config = new ConfigManager(args.config);
+    this.logger = null;
     this.scanner = null;
     this.syncClient = null;
     this.running = false;
   }
-
+  
   async initialize() {
-    console.log('Initializing Resource Explorer Agent...');
-    
     const config = this.config.load();
-    console.log('Configuration loaded');
+    this.logger = new Logger(this.config);
+    this.logger.info('Initializing Resource Explorer Agent...');
+    this.logger.info('Configuration loaded');
     
-    this.scanner = new FileScanner(this.config);
-    this.syncClient = new SyncClient(this.config);
+    this.scanner = new FileScanner(this.config, this.logger);
+    this.syncClient = new SyncClient(this.config, this.logger);
     
-    console.log(`Host: ${config.host.name} (${config.host.type})`);
-    console.log(`Server: ${config.server.url}`);
+    this.logger.info(`Host: ${config.host.name} (${config.host.type})`);
+    this.logger.info(`Server: ${config.server.url}`);
   }
 
   async scanOnce() {
-    console.log('\nStarting one-time scan...');
+    this.logger.info('Starting one-time scan...');
     
     try {
       const files = await this.scanner.scanAll();
-      console.log(`Found ${files.length} files`);
+      this.logger.info(`Found ${files.length} files`);
       
       if (files.length > 0) {
-        console.log('Syncing to server...');
+        this.logger.info('Syncing to server...');
         
         const directories = this.config.get('scan.directories') || [];
         const scannedPaths = directories.map(d => d.path);
         const scanMode = args['full-scan'] || args.f ? 'full' : 'incremental';
         
         await this.syncClient.syncFiles(files, scanMode, scannedPaths);
-        console.log('Sync completed!');
+        this.logger.info('Sync completed!');
       }
     } catch (error) {
-      console.error('Scan failed:', error.message);
+      this.logger.error(`Scan failed: ${error.message}`);
     }
   }
 
   async startDaemon() {
-    console.log('\nStarting daemon mode...');
+    this.logger.info('Starting daemon mode...');
     this.running = true;
     
     const interval = this.config.get('sync.interval') || 3600;
-    console.log(`Sync interval: ${interval} seconds`);
+    this.logger.info(`Sync interval: ${interval} seconds`);
     
     await this.scanOnce();
     
     while (this.running) {
-      console.log(`\nWaiting ${interval} seconds for next sync...`);
+      this.logger.info(`Waiting ${interval} seconds for next sync...`);
       await this.sleep(interval * 1000);
       
       if (this.running) {

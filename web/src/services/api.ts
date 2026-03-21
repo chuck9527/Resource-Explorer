@@ -1,5 +1,5 @@
 import axios from 'axios';
-import type { Resource, ResourceQueryParams, PaginatedResponse, Host, Status, Tag, DashboardStats } from '../types';
+import type { Resource, ResourceQueryParams, PaginatedResponse, Host, Status, Tag, DashboardStats, MissingFileQueryParams, MissingFilesResponse, DuplicateQueryParams, DuplicatesResponse, DuplicateDetailResponse } from '../types';
 
 export const api = axios.create({
   baseURL: 'http://localhost:8000/api',
@@ -101,6 +101,39 @@ export const tagApi = {
 export const statsApi = {
   getDashboard: async (): Promise<DashboardStats> => {
     const response = await api.get('/stats/dashboard');
+    return response.data;
+  },
+};
+
+export const adminMissingFilesApi = {
+  getList: async (params: MissingFileQueryParams): Promise<MissingFilesResponse> => {
+    const response = await api.get('/admin/missing-files', { params });
+    return response.data;
+  },
+
+  batchDelete: async (resourceIds: string[]): Promise<{ success: boolean; deleted_count: number; deleted_ids: string[] }> => {
+    const response = await api.post('/admin/missing-files/delete', { resource_ids: resourceIds });
+    return response.data;
+  },
+};
+
+export const adminDuplicatesApi = {
+  getList: async (params: DuplicateQueryParams): Promise<DuplicatesResponse> => {
+    const response = await api.get('/admin/duplicates', { params });
+    return response.data;
+  },
+
+  getDetail: async (groupKey: string, type: 'filename' | 'code' = 'filename'): Promise<DuplicateDetailResponse> => {
+    const response = await api.get(`/admin/duplicates/${encodeURIComponent(groupKey)}`, { params: { type } });
+    return response.data;
+  },
+
+  batchDelete: async (groupKeys: string[], keepStrategy: 'newest' | 'oldest' | 'largest' = 'newest', type: 'filename' | 'code' = 'filename'): Promise<{ success: boolean; deleted_count: number; deleted_ids: string[] }> => {
+    const response = await api.post('/admin/duplicates/delete', {
+      group_keys: groupKeys,
+      keep_strategy: keepStrategy,
+      type
+    });
     return response.data;
   },
 };

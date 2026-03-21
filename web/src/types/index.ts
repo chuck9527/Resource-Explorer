@@ -33,6 +33,7 @@ export interface Resource {
   host?: Host;
   filename: string;
   file_path: string;
+  original_path?: string;
   file_size: number;
   file_type: string;
   file_hash?: string;
@@ -97,7 +98,7 @@ export interface DashboardStats {
     count: number;
   }>;
   recent_resources: Resource[];
-  hosts: Array<{
+  hosts?: Array<{
     id: string;
     name: string;
     status: string;
@@ -105,4 +106,55 @@ export interface DashboardStats {
     resource_count: number;
     total_size: number;
   }>;
+}
+
+export interface MissingFileQueryParams extends PaginationParams {
+  host_id?: string;
+  start_date?: string;
+  end_date?: string;
+}
+
+export interface MissingFilesResponse {
+  data: Resource[];
+  pagination: {
+    total: number;
+    page: number;
+    page_size: number;
+    total_pages: number;
+  };
+  stats: {
+    total_count: number;
+    total_size: number;
+  };
+}
+
+export interface DuplicateGroup {
+  key: string;
+  count: number;
+  resources: Resource[];
+}
+
+export interface DuplicateQueryParams extends PaginationParams {
+  type: 'filename' | 'code';
+  min_count?: number;
+}
+
+export interface DuplicatesResponse {
+  data: DuplicateGroup[];
+  pagination: {
+    total: number;
+    page: number;
+    page_size: number;
+    total_pages: number;
+  };
+  stats: {
+    group_count: number;
+    total_files: number;
+  };
+}
+
+export interface DuplicateDetailResponse {
+  key: string;
+  count: number;
+  resources: Resource[];
 }

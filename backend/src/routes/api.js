@@ -1,57 +1,64 @@
 const express = require('express');
 const router = express.Router();
-const { readDB, writeDB, generateId } = require('../database');
+const { getDb, saveDB, generateId, readDB } = require('../database');
 
 router.get('/stats/dashboard', (req, res) => {
-  const db = readDB();
+  const db = getDb();
   
-  const totalResources = db.resources.length;
-  const totalSize = db.resources.reduce((sum, r) => sum + (r.file_size || 0), 0);
-  const hostCount = db.hosts.length;
+  const totalResult = db.exec("SELECT COUNT(*) as count, COALESCE(SUM(file_size), 0) as total_size FROM resources");
+  const totalResources = totalResult[0]?.values[0]?.[0] || 0;
+  const totalSize = totalResult[0]?.values[0]?.[1] || 0;
+
+  const hostResult = db.exec("SELECT COUNT(*) FROM hosts");
+  const hostCount = hostResult[0]?.values[0]?.[0] || 0;
 
   const today = new Date().toISOString().split('T')[0];
-  const todayAdded = db.resources.filter(r => 
-    r.created_at && r.created_at.startsWith(today)
-  ).length;
+  const todayResult = db.exec("SELECT COUNT(*) FROM resources WHERE created_at LIKE ?", [today + '%']);
+  const todayAdded = todayResult[0]?.values[0]?.[0] || 0;
 
-  const statusDistribution = db.statuses.map(status => {
-    const count = db.resources.filter(r => r.status_id === status.id).length;
+  const statusesResult = db.exec("SELECT id, name FROM statuses ORDER BY sort_order");
+  const statuses = statusesResult[0] ? statusesResult[0].values.map(row => ({ id: row[0], name: row[1] })) : [];
+
+  const statusDistribution = statuses.map(status => {
+    const countResult = db.exec("SELECT COUNT(*) FROM resources WHERE status_id = ?", [status.id]);
     return {
       status_id: status.id,
       status_name: status.name,
-      count
+      count: countResult[0]?.values[0]?.[0] || 0
     };
   });
 
-  const recentResources = db.resources
-    .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
-    .slice(0, 10)
-    .map(resource => {
-      const tags = db.resource_tags
-        .filter(rt => rt.resource_id === resource.id)
-        .map(rt => db.tags.find(t => t.id === rt.tag_id))
-        .filter(Boolean);
-      
-      const status = resource.status_id ? db.statuses.find(s => s.id === resource.status_id) : null;
-      const host = resource.host_id ? db.hosts.find(h => h.id === resource.host_id) : null;
+  const recentResult = db.exec(`
+    SELECT r.id, r.filename, r.file_path, r.file_size, r.file_type, r.code, r.status_id, r.host_id, r.created_at
+    FROM resources r
+    ORDER BY r.created_at DESC
+    LIMIT 10
+  `);
+  const recentResources = recentResult[0] ? recentResult[0].values.map(row => ({
+    id: row[0],
+    filename: row[1],
+    file_path: row[2],
+    file_size: row[3],
+    file_type: row[4],
+    code: row[5],
+    status_id: row[6],
+    host_id: row[7],
+    created_at: row[8]
+  })) : [];
 
-      return { ...resource, tags, status, host };
-    });
-
-  const hosts = db.hosts.map(host => {
-    const resourceCount = db.resources.filter(r => r.host_id === host.id).length;
-    const totalSize = db.resources
-      .filter(r => r.host_id === host.id)
-      .reduce((sum, r) => sum + (r.file_size || 0), 0);
+  const hostsResult = db.exec("SELECT id, name, status, last_sync_at FROM hosts");
+  const hosts = hostsResult[0] ? hostsResult[0].values.map(row => {
+    const countResult = db.exec("SELECT COUNT(*) FROM resources WHERE host_id = ?", [row[0]]);
+    const sizeResult = db.exec("SELECT COALESCE(SUM(file_size), 0) FROM resources WHERE host_id = ?", [row[0]]);
     return {
-      id: host.id,
-      name: host.name,
-      status: host.status,
-      last_sync_at: host.last_sync_at,
-      resource_count: resourceCount,
-      total_size: totalSize
+      id: row[0],
+      name: row[1],
+      status: row[2],
+      last_sync_at: row[3],
+      resource_count: countResult[0]?.values[0]?.[0] || 0,
+      total_size: sizeResult[0]?.values[0]?.[0] || 0
     };
-  });
+  }) : [];
 
   res.json({
     total_resources: totalResources,
@@ -65,7 +72,7 @@ router.get('/stats/dashboard', (req, res) => {
 });
 
 router.get('/resources', (req, res) => {
-  const db = readDB();
+  const db = getDb();
   const {
     page = 1,
     page_size = 20,
@@ -81,80 +88,95 @@ router.get('/resources', (req, res) => {
     sort_order = 'desc'
   } = req.query;
 
-  let filteredResources = [...db.resources];
+  const conditions = [];
+  const params = [];
 
   if (tag_id) {
-    const resourceIds = db.resource_tags.filter(rt => rt.tag_id === tag_id).map(rt => rt.resource_id);
-    filteredResources = filteredResources.filter(r => resourceIds.includes(r.id));
+    conditions.push("r.id IN (SELECT resource_id FROM resource_tags WHERE tag_id = ?)");
+    params.push(tag_id);
   }
 
   if (keyword) {
-    const kw = keyword.toLowerCase();
-    filteredResources = filteredResources.filter(r => 
-      (r.filename && r.filename.toLowerCase().includes(kw)) ||
-      (r.title && r.title.toLowerCase().includes(kw)) ||
-      (r.code && r.code.toLowerCase().includes(kw))
-    );
+    conditions.push("(r.filename LIKE ? OR r.title LIKE ? OR r.code LIKE ?)");
+    const kw = `%${keyword}%`;
+    params.push(kw, kw, kw);
   }
 
   if (code) {
-    filteredResources = filteredResources.filter(r => r.code && r.code.toLowerCase().includes(code.toLowerCase()));
+    conditions.push("r.code LIKE ?");
+    params.push(`%${code}%`);
   }
 
   if (host_id) {
-    filteredResources = filteredResources.filter(r => r.host_id === host_id);
+    conditions.push("r.host_id = ?");
+    params.push(host_id);
   }
 
   if (status_id) {
-    filteredResources = filteredResources.filter(r => r.status_id === status_id);
+    conditions.push("r.status_id = ?");
+    params.push(status_id);
   }
 
   if (file_type) {
-    filteredResources = filteredResources.filter(r => r.file_type === file_type);
+    conditions.push("r.file_type = ?");
+    params.push(file_type);
   }
 
   if (min_size !== undefined) {
-    filteredResources = filteredResources.filter(r => r.file_size >= Number(min_size));
+    conditions.push("r.file_size >= ?");
+    params.push(Number(min_size));
   }
 
   if (max_size !== undefined) {
-    filteredResources = filteredResources.filter(r => r.file_size <= Number(max_size));
+    conditions.push("r.file_size <= ?");
+    params.push(Number(max_size));
   }
 
-  const validSortColumns = ['filename', 'created_at', 'modified_at', 'file_size'];
+  const whereClause = conditions.length > 0 ? "WHERE " + conditions.join(" AND ") : "";
+  
+  const validSortColumns = ['filename', 'created_at', 'modified_at', 'file_size', 'code', 'rating'];
   const sortColumn = validSortColumns.includes(sort_by) ? sort_by : 'created_at';
-  const order = sort_order === 'asc' ? 1 : -1;
-  filteredResources.sort((a, b) => {
-    const aVal = a[sortColumn] || '';
-    const bVal = b[sortColumn] || '';
-    if (aVal < bVal) return -1 * order;
-    if (aVal > bVal) return 1 * order;
-    return 0;
-  });
+  const order = sort_order === 'asc' ? 'ASC' : 'DESC';
 
-  const total = filteredResources.length;
-  const offset = (page - 1) * page_size;
-  const paginatedResources = filteredResources.slice(offset, offset + Number(page_size));
+  const countSql = `SELECT COUNT(*) FROM resources r ${whereClause}`;
+  const countResult = db.exec(countSql, params);
+  const total = countResult[0]?.values[0]?.[0] || 0;
 
-  const resourcesWithTags = paginatedResources.map(resource => {
-    const tags = db.resource_tags
-      .filter(rt => rt.resource_id === resource.id)
-      .map(rt => db.tags.find(t => t.id === rt.tag_id))
-      .filter(Boolean);
-    
-    const status = resource.status_id ? db.statuses.find(s => s.id === resource.status_id) : null;
-    const host = resource.host_id ? db.hosts.find(h => h.id === resource.host_id) : null;
+  const offset = (Number(page) - 1) * Number(page_size);
+  const dataSql = `
+    SELECT r.id, r.host_id, r.filename, r.file_path, r.original_path, r.file_size, 
+           r.file_type, r.code, r.title, r.status_id, r.rating, r.created_at, r.updated_at
+    FROM resources r 
+    ${whereClause}
+    ORDER BY r.${sortColumn} ${order}
+    LIMIT ? OFFSET ?
+  `;
+  const dataParams = [...params, Number(page_size), offset];
+  const dataResult = db.exec(dataSql, dataParams);
 
-    return { ...resource, tags, status, host };
-  });
+  const resources = dataResult[0] ? dataResult[0].values.map(row => ({
+    id: row[0],
+    host_id: row[1],
+    filename: row[2],
+    file_path: row[3],
+    original_path: row[4],
+    file_size: row[5],
+    file_type: row[6],
+    code: row[7],
+    title: row[8],
+    status_id: row[9],
+    rating: row[10],
+    created_at: row[11],
+    updated_at: row[12]
+  })) : [];
 
   res.json({
-    data: resourcesWithTags,
+    data: resources,
     pagination: {
       total,
       page: Number(page),
       page_size: Number(page_size),
-      total_pages: Math.ceil(total / page_size)
+      total_pages: Math.ceil(total / Number(page_size))
     }
   });
 });
@@ -208,7 +230,7 @@ router.put('/resources/:id', (req, res) => {
     });
   }
 
-  writeDB(db);
+  saveDB();
 
   const updatedResource = db.resources.find(r => r.id === id);
   const tags = db.resource_tags
@@ -234,25 +256,45 @@ router.delete('/resources/:id', (req, res) => {
 
   db.resources.splice(resourceIndex, 1);
   db.resource_tags = db.resource_tags.filter(rt => rt.resource_id !== id);
-  writeDB(db);
+  saveDB();
   
   res.json({ message: 'Resource deleted' });
 });
 
 router.get('/hosts', (req, res) => {
-  const db = readDB();
-  const hosts = [...db.hosts].sort((a, b) => a.name.localeCompare(b.name));
+  const db = getDb();
+  const result = db.exec("SELECT id, name, hostname, ip_address, os_type, status, last_sync_at, created_at, updated_at FROM hosts ORDER BY name");
+  const hosts = result[0] ? result[0].values.map(row => ({
+    id: row[0],
+    name: row[1],
+    hostname: row[2],
+    ip_address: row[3],
+    os_type: row[4],
+    status: row[5],
+    last_sync_at: row[6],
+    created_at: row[7],
+    updated_at: row[8]
+  })) : [];
   res.json(hosts);
 });
 
 router.post('/hosts', (req, res) => {
-  const db = readDB();
+  const db = getDb();
   const { name, hostname, ip_address, os_type, status } = req.body;
   
-  let host = db.hosts.find(h => h.hostname === hostname);
+  const now = new Date().toISOString();
   
-  if (!host) {
+  const existingHost = db.exec("SELECT id, name, hostname, os_type, status, last_sync_at, created_at, updated_at FROM hosts WHERE hostname = ?", [hostname]);
+  
+  let host;
+  
+  if (!existingHost[0] || !existingHost[0].values[0]) {
     const id = generateId();
+    db.run(`
+      INSERT INTO hosts (id, name, hostname, ip_address, os_type, status, last_sync_at, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `, [id, name, hostname, ip_address || null, os_type, status || 'online', now, now, now]);
+    
     host = {
       id,
       name,
@@ -260,20 +302,29 @@ router.post('/hosts', (req, res) => {
       ip_address,
       os_type,
       status: status || 'online',
-      last_sync_at: new Date().toISOString(),
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString()
+      last_sync_at: now,
+      created_at: now,
+      updated_at: now
     };
-    db.hosts.push(host);
   } else {
-    host.name = name || host.name;
-    host.ip_address = ip_address || host.ip_address;
-    host.status = status || host.status;
-    host.last_sync_at = new Date().toISOString();
-    host.updated_at = new Date().toISOString();
+    const row = existingHost[0].values[0];
+    db.run("UPDATE hosts SET name = ?, ip_address = ?, status = ?, last_sync_at = ?, updated_at = ? WHERE hostname = ?",
+      [name || row[1], ip_address || row[3], status || row[4], now, now, hostname]);
+    
+    host = {
+      id: row[0],
+      name: name || row[1],
+      hostname: row[2],
+      ip_address: ip_address || row[3],
+      os_type: row[4],
+      status: status || row[4],
+      last_sync_at: now,
+      created_at: row[6],
+      updated_at: now
+    };
   }
   
-  writeDB(db);
+  saveDB();
   res.json(host);
 });
 
@@ -311,7 +362,7 @@ router.put('/hosts/:id', (req, res) => {
     updated_at: new Date().toISOString()
   };
   
-  writeDB(db);
+  saveDB();
   res.json(db.hosts[hostIndex]);
 });
 
@@ -328,20 +379,21 @@ router.post('/hosts/:id/sync', (req, res) => {
 });
 
 router.post('/sync/report', (req, res) => {
-  const db = readDB();
+  const db = getDb();
   const { host_id, files, is_finished, stats, scan_mode, scanned_paths } = req.body;
   
   if (!host_id) {
     return res.status(400).json({ detail: 'host_id is required' });
   }
   
-  const host = db.hosts.find(h => h.id === host_id);
-  if (!host) {
+  const hostResult = db.exec("SELECT id FROM hosts WHERE id = ?", [host_id]);
+  if (!hostResult[0] || !hostResult[0].values[0]) {
     return res.status(404).json({ detail: 'Host not found' });
   }
   
   const now = new Date().toISOString();
-  const defaultStatus = db.statuses.find(s => s.is_default);
+  const defaultStatusResult = db.exec("SELECT id FROM statuses WHERE is_default = 1 LIMIT 1");
+  const defaultStatusId = defaultStatusResult[0]?.values[0]?.[0] || 'status-1';
   
   let addedCount = 0;
   let updatedCount = 0;
@@ -350,79 +402,81 @@ router.post('/sync/report', (req, res) => {
   const scannedFilePaths = new Set();
   
   if (files && files.length > 0) {
+    const stmt = db.prepare("SELECT id FROM resources WHERE host_id = ? AND file_path = ?");
+    
+    const insertStmt = db.prepare(`
+      INSERT INTO resources (id, host_id, filename, file_path, original_path, file_size, file_type, file_hash, 
+        created_at_file, modified_at_file, code, code_prefix, code_number, title, description, 
+        status_id, rating, notes, is_deleted, is_file_missing, file_missing_at, last_scan_at, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, NULL, ?, ?, ?)
+    `);
+    
+    const updateStmt = db.prepare(`
+      UPDATE resources SET filename = ?, file_path = ?, original_path = COALESCE(?, original_path),
+        file_size = ?, file_type = ?, file_hash = COALESCE(?, file_hash),
+        created_at_file = COALESCE(?, created_at_file), modified_at_file = COALESCE(?, modified_at_file),
+        code = COALESCE(?, code), code_prefix = COALESCE(?, code_prefix), code_number = COALESCE(?, code_number),
+        is_file_missing = 0, file_missing_at = NULL, last_scan_at = ?, updated_at = ?
+      WHERE host_id = ? AND file_path = ?
+    `);
+    
     for (const file of files) {
       scannedFilePaths.add(file.file_path);
       
-      const existingResource = db.resources.find(
-        r => r.host_id === host_id && r.file_path === file.file_path
-      );
+      stmt.bind([host_id, file.file_path]);
+      const exists = stmt.step();
+      stmt.reset();
       
-      if (existingResource) {
-        const resourceIndex = db.resources.indexOf(existingResource);
-        db.resources[resourceIndex] = {
-          ...existingResource,
-          filename: file.filename,
-          file_size: file.file_size,
-          file_type: file.file_type,
-          file_hash: file.file_hash || existingResource.file_hash,
-          created_at_file: file.created_at_file || existingResource.created_at_file,
-          modified_at_file: file.modified_at_file || existingResource.modified_at_file,
-          code: file.code !== undefined ? file.code : existingResource.code,
-          code_prefix: file.code_prefix !== undefined ? file.code_prefix : existingResource.code_prefix,
-          code_number: file.code_number !== undefined ? file.code_number : existingResource.code_number,
-          is_file_missing: false,
-          file_missing_at: null,
-          last_scan_at: now,
-          updated_at: now
-        };
+      if (exists) {
+        updateStmt.run([
+          file.filename,
+          file.file_path,
+          file.original_path || null,
+          file.file_size,
+          file.file_type,
+          file.file_hash || null,
+          file.created_at_file || null,
+          file.modified_at_file || null,
+          file.code || null,
+          file.code_prefix || null,
+          file.code_number || null,
+          now,
+          now,
+          host_id,
+          file.file_path
+        ]);
         updatedCount++;
       } else {
         const id = generateId();
-        const newResource = {
-          id,
-          host_id,
-          filename: file.filename,
-          file_path: file.file_path,
-          file_size: file.file_size,
-          file_type: file.file_type,
-          file_hash: file.file_hash || null,
-          created_at_file: file.created_at_file || now,
-          modified_at_file: file.modified_at_file || now,
-          code: file.code || null,
-          code_prefix: file.code_prefix || null,
-          code_number: file.code_number || null,
-          title: file.code ? `${file.code} 作品` : file.filename.replace(/\.[^/.]+$/, ''),
-          description: file.code ? `编号为 ${file.code} 的资源文件` : '',
-          status_id: defaultStatus?.id || null,
-          rating: null,
-          notes: '',
-          is_deleted: false,
-          is_file_missing: false,
-          file_missing_at: null,
-          last_scan_at: now,
-          created_at: now,
-          updated_at: now
-        };
-        db.resources.push(newResource);
+        const title = file.code ? `${file.code} 作品` : file.filename.replace(/\.[^/.]+$/, '');
+        const description = file.code ? `编号�?${file.code} 的资源文件` : '';
+        
+        insertStmt.run([
+          id, host_id, file.filename, file.file_path, file.original_path || null,
+          file.file_size, file.file_type, file.file_hash || null,
+          file.created_at_file || now, file.modified_at_file || now,
+          file.code || null, file.code_prefix || null, file.code_number || null,
+          title, description, defaultStatusId, null, '',
+          now, now, now
+        ]);
         addedCount++;
       }
     }
+    
+    stmt.free();
+    insertStmt.free();
+    updateStmt.free();
   }
   
   if (is_finished && scan_mode === 'full') {
-    const hostResources = db.resources.filter(r => r.host_id === host_id);
+    const allResources = db.exec("SELECT id, file_path, is_file_missing FROM resources WHERE host_id = ?", [host_id]);
     
-    for (const resource of hostResources) {
-      if (!scannedFilePaths.has(resource.file_path)) {
-        const resourceIndex = db.resources.indexOf(resource);
-        if (!resource.is_file_missing) {
-          db.resources[resourceIndex] = {
-            ...resource,
-            is_file_missing: true,
-            file_missing_at: now,
-            last_scan_at: now,
-            updated_at: now
-          };
+    if (allResources[0]) {
+      for (const row of allResources[0].values) {
+        const [resId, filePath, currentMissing] = row;
+        if (!scannedFilePaths.has(filePath) && !currentMissing) {
+          db.run("UPDATE resources SET is_file_missing = 1, file_missing_at = ?, last_scan_at = ?, updated_at = ? WHERE id = ?",
+            [now, now, now, resId]);
           missingCount++;
         }
       }
@@ -430,15 +484,10 @@ router.post('/sync/report', (req, res) => {
   }
   
   if (is_finished) {
-    const hostIndex = db.hosts.indexOf(host);
-    db.hosts[hostIndex] = {
-      ...host,
-      last_sync_at: now,
-      updated_at: now
-    };
+    db.run("UPDATE hosts SET last_sync_at = ?, updated_at = ? WHERE id = ?", [now, now, host_id]);
   }
   
-  writeDB(db);
+  saveDB();
   
   res.json({
     success: true,
@@ -450,8 +499,17 @@ router.post('/sync/report', (req, res) => {
 });
 
 router.get('/statuses', (req, res) => {
-  const db = readDB();
-  const statuses = [...db.statuses].sort((a, b) => a.sort_order - b.sort_order);
+  const db = getDb();
+  const result = db.exec("SELECT id, name, color, sort_order, is_default, created_at, updated_at FROM statuses ORDER BY sort_order");
+  const statuses = result[0] ? result[0].values.map(row => ({
+    id: row[0],
+    name: row[1],
+    color: row[2],
+    sort_order: row[3],
+    is_default: !!row[4],
+    created_at: row[5],
+    updated_at: row[6]
+  })) : [];
   res.json(statuses);
 });
 
@@ -471,7 +529,7 @@ router.post('/statuses', (req, res) => {
   };
   
   db.statuses.push(newStatus);
-  writeDB(db);
+  saveDB();
   res.json(newStatus);
 });
 
@@ -495,7 +553,7 @@ router.put('/statuses/:id', (req, res) => {
     updated_at: new Date().toISOString()
   };
   
-  writeDB(db);
+  saveDB();
   res.json(db.statuses[statusIndex]);
 });
 
@@ -510,7 +568,7 @@ router.delete('/statuses/:id', (req, res) => {
   }
 
   db.statuses.splice(statusIndex, 1);
-  writeDB(db);
+  saveDB();
   res.json({ message: 'Status deleted' });
 });
 
@@ -538,7 +596,7 @@ router.post('/tags', (req, res) => {
   };
   
   db.tags.push(newTag);
-  writeDB(db);
+  saveDB();
   res.json(newTag);
 });
 
@@ -564,7 +622,7 @@ router.put('/tags/:id', (req, res) => {
     updated_at: new Date().toISOString()
   };
   
-  writeDB(db);
+  saveDB();
   res.json(db.tags[tagIndex]);
 });
 
@@ -580,7 +638,7 @@ router.delete('/tags/:id', (req, res) => {
 
   db.tags.splice(tagIndex, 1);
   db.resource_tags = db.resource_tags.filter(rt => rt.tag_id !== id);
-  writeDB(db);
+  saveDB();
   res.json({ message: 'Tag deleted' });
 });
 
@@ -658,7 +716,7 @@ router.post('/admin/missing-files/delete', (req, res) => {
     }
   }
 
-  writeDB(db);
+  saveDB();
 
   res.json({
     success: true,
@@ -796,7 +854,7 @@ router.post('/admin/duplicates/delete', (req, res) => {
     }
   }
 
-  writeDB(db);
+  saveDB();
 
   res.json({
     success: true,

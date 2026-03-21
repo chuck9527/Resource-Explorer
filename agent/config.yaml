@@ -1,0 +1,42 @@
+server:
+  url: http://localhost:8000
+  token: ""
+
+host:
+  name: My Local Host
+  type: windows
+
+scan:
+  directories:
+    - path: D:\SQL SERVER 2008 rc3\bob2
+      recursive: true
+    - path: D:\SQL SERVER 2008 rc3\config
+      recursive: true
+
+  exclude:
+    - "*.tmp"
+    - "*.part"
+    - ".DS_Store"
+    - "Thumbs.db"
+    - "@eaDir"
+    - ".git"
+    - "node_modules"
+
+  file_types:
+    - "mp4"
+    - "mkv"
+    - "avi"
+    - "mov"
+    - "wmv"
+    - "flv"
+    - "webm"
+
+sync:
+  interval: 3600
+  batch_size: 100
+  compute_hash: false
+  max_concurrent: 3
+
+logging:
+  level: info
+  file: null
