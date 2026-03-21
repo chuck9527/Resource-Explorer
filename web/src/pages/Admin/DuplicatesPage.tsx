@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Table, Card, Button, Select, InputNumber, Space, Modal, message, Tag, Statistic, Row, Col, Radio } from 'antd';
+import { Table, Card, Button, Select, InputNumber, Space, Modal, message, Tag, Statistic, Row, Col, Radio, Tooltip } from 'antd';
 import { DeleteOutlined, DownOutlined, RightOutlined } from '@ant-design/icons';
 import { api } from '../../services/api';
 import { formatFileSize, formatDate } from '../../utils/format';
@@ -20,7 +20,7 @@ export default function DuplicatesPage() {
   const [loading, setLoading] = useState(false);
   const [data, setData] = useState<DuplicateGroup[]>([]);
   const [selectedGroupKeys, setSelectedGroupKeys] = useState<React.Key[]>([]);
-  const [filterType, setFilterType] = useState<'filename' | 'code'>('filename');
+  const [filterType, setFilterType] = useState<'filename' | 'code'>('code');
   const [minCount, setMinCount] = useState(2);
   const [pagination, setPagination] = useState({
     current: 1,
@@ -155,12 +155,27 @@ export default function DuplicatesPage() {
   };
 
   const expandedRowRender = (record: DuplicateGroup) => {
+    const handleCopyPath = (path: string) => {
+      navigator.clipboard.writeText(path);
+      message.success('路径已复制到剪贴板');
+    };
+
     const columns = [
       {
         title: '路径',
         dataIndex: 'file_path',
         key: 'file_path',
         ellipsis: true,
+        render: (_: any, record: Resource) => {
+          const fullPath = record.original_path || record.file_path || '';
+          return (
+            <Tooltip title="点击复制路径">
+              <a onClick={() => handleCopyPath(fullPath)} style={{ cursor: 'pointer' }}>
+                {fullPath}
+              </a>
+            </Tooltip>
+          );
+        },
       },
       {
         title: '大小',
@@ -209,11 +224,22 @@ export default function DuplicatesPage() {
 
   const columns = [
     {
-      title: '文件名/编号',
+      title: '编号',
       dataIndex: 'key',
       key: 'key',
+      width: 150,
+      ellipsis: true,
+    },
+    {
+      title: '文件名',
+      dataIndex: 'filename',
+      key: 'filename',
       width: 300,
       ellipsis: true,
+      render: (_: any, record: DuplicateGroup) => {
+        const firstResource = record.resources[0];
+        return firstResource?.filename || '-';
+      },
     },
     {
       title: '重复次数',

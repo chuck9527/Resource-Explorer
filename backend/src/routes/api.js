@@ -863,4 +863,20 @@ router.post('/admin/duplicates/delete', (req, res) => {
   });
 });
 
+router.post('/admin/clear-all', (req, res) => {
+  const db = getDb();
+  
+  db.run("DELETE FROM resource_tags");
+  db.run("DELETE FROM resources");
+  db.run("DELETE FROM host_directories");
+  db.run("DELETE FROM hosts");
+  
+  saveDB();
+  
+  res.json({ 
+    success: true, 
+    message: 'All data cleared successfully' 
+  });
+});
+
 module.exports = router;
